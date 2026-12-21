@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Farm app</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#F2F4EE;--ink:#1D2B23;--card:#fff;--line:#D5DACE;--btn:#1F4D3A;--yolk:#F0B323;--red:#A3342B;--mute:#5E6B62}
+@media(prefers-color-scheme:dark){:root{--bg:#141A16;--ink:#E6EBE3;--card:#1C241F;--line:#2E3A32;--btn:#2F7A58;--mute:#9AA89E}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:3px solid var(--yolk)}
+header b{font-size:20px}header small{color:var(--mute)}
+nav{display:flex;gap:4px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--line)}
+nav button{background:none;color:var(--ink);border:0;padding:8px 14px;border-radius:6px;white-space:nowrap}
+nav button.on{background:var(--btn);color:#fff}
+main{max-width:640px;margin:0 auto;padding:16px}
+h2{margin:8px 0 12px}h3{margin:20px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px}
+label{display:block;margin-bottom:10px;font-size:14px;color:var(--mute)}
+input,select{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px}
+input[type=checkbox]{display:inline-block;width:auto;margin-right:6px}
+button{font:inherit;cursor:pointer;background:var(--btn);color:#fff;border:0;border-radius:6px;padding:10px 18px}
+button:disabled{opacity:.5}
+button.link{background:none;color:var(--red);padding:2px 6px}
+button.ghost{background:none;color:var(--ink);border:1px solid var(--line)}
+:focus-visible{outline:3px solid var(--yolk);outline-offset:2px}
+.hero{background:var(--btn);color:#fff;border-radius:8px;padding:18px;margin-bottom:12px}
+.hero b{font-size:34px;display:block;line-height:1.1}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid .card{margin:0}.grid b{font-size:22px;display:block}
+.muted{color:var(--mute)}
+.rows{list-style:none;padding:0;margin:0}
+.rows li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--btn);color:#fff;padding:12px 18px;border-radius:8px;max-width:90%;z-index:9}
+.toast.bad{background:var(--red)}
+@media print{header button,nav,.noprint{display:none!important}body{background:#fff;color:#000}}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:right;padding:6px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+.center{max-width:380px;margin:12vh auto;padding:16px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const CFG={url:'https://crmdumgjgnoxzjwuagma.supabase.co',key:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNybWR1bWdqZ25veHpqd3VhZ21hIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3OTQwNTYsImV4cCI6MjExMzM3MDA1Nn0._wrxnMhIkuWtC4TkNC5b3rGZzEkC2Ku2_PAB9abzz-k'};
+const sb=supabase.createClient(CFG.url,CFG.key);
+const $=s=>document.querySelector(s);
+const S={me:null,flocks:[],customers:[],accounts:[],set:{},tab:'today',lastPrice:{}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=x=>'GHS '+Number(x||0).toLocaleString('en-GH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const today=()=>new Date().toISOString().slice(0,10);
+const isMgr=()=>['manager','owner'].includes(S.me.role), isOwner=()=>S.me.role==='owner';
+const active=()=>S.flocks.filter(x=>x.status==='active');
+const fopts=()=>active().map(x=>[x.id,x.name]);
+const f=(id,l,t='text',x='')=>`<label>${l}<input id="${id}" type="${t}" ${x}></label>`;
+const sl=(id,l,o,x='')=>`<label>${l}<select id="${id}" ${x}>${o.map(([a,b])=>`<option value="${esc(a)}">${esc(b)}</option>`).join('')}</select></label>`;
+const v=id=>$('#'+id)?.value, n=id=>Number(v(id)||0);
+const ok=r=>{if(r.error)throw r.error;return r.data};
+function toast(m,bad){const t=document.createElement('div');t.className='toast'+(bad?' bad':'');t.textContent=m;document.body.append(t);setTimeout(()=>t.remove(),bad?6000:2500)}
+async function act(b,fn){b.disabled=true;try{await fn()}catch(e){toast(e.code==='23505'?'Already recorded. Ask a manager to void the earlier entry.':(e.message||String(e)),1)}finally{b.disabled=false}}
+const list=(rows,txt,tbl)=>rows.length?`<ul class="rows">${rows.map(x=>`<li><span>${txt(x)}</span>${isMgr()?`<button class="link" onclick="voidRow('${tbl}','${x.id}',this)">Void</button>`:''}</li>`).join('')}</ul>`:'<p class="muted">Nothing recorded yet.</p>';
+const recent=(t,sel)=>sb.from(t).select(sel).is('voided_at',null).order('date',{ascending:false}).order('created_at',{ascending:false}).limit(10).then(ok);
+const ins=(t,o)=>sb.from(t).insert({farm_id:S.me.farm_id,...o});
+
+/* ---------- sign-in ---------- */
+function loginView(msg=''){
+  $('#app').innerHTML=`<div class="center"><h2>Sign in</h2>${msg?`<p class="muted">${esc(msg)}</p>`:''}
+  ${f('l_e','Email','email','autocomplete=username')}${f('l_p','Password','password',`autocomplete=current-password onkeydown="if(event.key==='Enter')signIn($('.center button'))"`)}
+  <button onclick="signIn(this)">Sign in</button>
+  <p class="muted">First time here, or forgot your password?</p>
+  <button class="ghost" onclick="sendLink(this)">Email me a link or code</button>
+  <div id="l_c" hidden><h3>Have a code?</h3>${f('l_t','Code from the email','text','inputmode=numeric')}<button class="ghost" onclick="verify(this)">Use code</button></div></div>`;
+}
+const signIn=b=>act(b,async()=>{const r=await sb.auth.signInWithPassword({email:v('l_e').trim(),password:v('l_p')});
+  if(r.error)throw Error(r.error.message==='Invalid login credentials'?'Wrong email or password. First time here? Use "Email me a link or code".':r.error.message)});
+const sendLink=b=>act(b,async()=>{if(!v('l_e').trim())throw Error('Enter your email first.');
+  ok(await sb.auth.signInWithOtp({email:v('l_e').trim(),options:{shouldCreateUser:false,emailRedirectTo:location.origin}}));
+  sessionStorage.setItem('needpw','1');$('#l_c').hidden=false;toast('Check your email for the link or code.')});
+const verify=b=>act(b,async()=>{const email=v('l_e').trim(),token=v('l_t').trim();let err;for(const type of ['email','invite','signup']){const r=await sb.auth.verifyOtp({email,token,type});if(!r.error)return;err=r.error}throw err});
+async function signOut(){try{await sb.auth.signOut()}catch(e){}Object.keys(localStorage).filter(k=>k.startsWith('sb-')).forEach(k=>localStorage.removeItem(k));sessionStorage.clear();S.me=null;loginView()}
+function pwView(email,forced){
+  $('#app').innerHTML=`<div class="center"><h2>${forced?'Create your password':'Change password'}</h2><p class="muted">Signed in as ${esc(email)}. Use at least 8 characters.</p>
+  ${f('pw1','New password','password','autocomplete=new-password')}${f('pw2','Repeat password','password','autocomplete=new-password')}
+  <button onclick="setPw(this)">Save password</button> <button class="ghost" onclick="${forced?'signOut()':'boot()'}">Cancel</button></div>`;
+}
+const setPw=b=>act(b,async()=>{const a=v('pw1');if(a.length<8)throw Error('Use at least 8 characters.');if(a!==v('pw2'))throw Error('The two passwords do not match.');
+  ok(await sb.auth.updateUser({password:a,data:{has_password:true}}));sessionStorage.removeItem('needpw');toast('Password saved');boot()});
+
+/* ---------- boot ---------- */
+async function boot(){
+  const he=new URLSearchParams(location.hash.slice(1)).get('error_description');
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session)return loginView(he?'That link did not work ('+he.replace(/\+/g,' ')+'). Request a new link, or type the code from the email.':'');
+  if(!(session.user.user_metadata||{}).has_password||sessionStorage.getItem('needpw'))return pwView(session.user.email,true);
+  const r=await sb.from('profiles').select('*,farms(name)').eq('user_id',session.user.id).maybeSingle();
+  if(!r.data||!r.data.active){$('#app').innerHTML=`<div class="center"><h2>No access</h2><p>This email hasn't been invited, or access was removed. Ask the owner to invite you.</p><p class="muted">Signed in as ${esc(session.user.email)}${r.error?'. Technical detail: '+esc(r.error.message):'. No profile found for this account.'}</p><button onclick="signOut()">Sign out</button></div>`;return}
+  S.me=r.data;document.title=S.me.farms.name;
+  try{await loadRefs()}catch(e){toast(e.message,1)}
+  shell();render();
+}
+async function loadRefs(){
+  const [fl,cu,ac,se]=await Promise.all([sb.from('flocks').select('*').order('date_placed',{ascending:false}),sb.from('customers').select('*').order('name'),sb.from('accounts').select('*').order('name'),sb.from('settings').select('*').maybeSingle()]);
+  S.flocks=ok(fl);S.customers=ok(cu).filter(c=>c.active);S.accounts=ok(ac).filter(a=>a.active);S.set=ok(se)||{};
+}
+const tabs=()=>[['today','Today'],['eggs','Eggs'],['mort','Mortality'],['sales','Sales'],...(isMgr()?[['buy','Purchases'],['reports','Reports'],['setup','Setup']]:[]),...(isOwner()?[['team','Team']]:[])];
+function shell(){
+  $('#app').innerHTML=`<header><b>${esc(S.me.farms.name)}</b><span><small>${esc(S.me.role)}</small> <button class="ghost" onclick="pwView(S.me.email,false)">Password</button> <button class="ghost" onclick="signOut()">Sign out</button></span></header>
+  <nav>${tabs().map(([k,l])=>`<button data-t="${k}" onclick="go('${k}')">${l}</button>`).join('')}</nav><main id="main"></main>`;
+}
+const go=t=>{S.tab=t;render()};
+async function render(){
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));
+  $('#main').innerHTML='<p class="muted">Loading…</p>';
+  try{await loadRefs();$('#main').innerHTML=await views[S.tab]();views.after?.[S.tab]?.()}catch(e){$('#main').innerHTML=`<p style="color:var(--red)">${esc(e.message)}</p>`}
+}
+async function voidRow(t,id,b){
+  const reason=prompt('Why are you voiding this entry?');if(!reason)return;
+  act(b,async()=>{const p={voided_at:new Date().toISOString(),voided_by:S.me.user_id,void_reason:reason};
+    ok(await sb.from(t).update(p).eq('id',id));
+    if(t==='sales')ok(await sb.from('payments').update(p).eq('sale_id',id).is('voided_at',null));
+    toast('Entry voided');render()});
+}
+
+/* ---------- views ---------- */
+const UNITS={eggs:['crate','egg'],spent_hen:['bird'],broiler:['bird'],manure:['bag'],other:['unit']};
+const views={
+async today(){
+  const d=today();
+  const [st,eg,mo,cb,ab]=(await Promise.all([
+    sb.from('flock_stock').select('live_birds').eq('status','active'),
+    sb.from('egg_collections').select('good,cracked,rejected').eq('date',d).is('voided_at',null),
+    sb.from('mortality_records').select('deaths,culls').eq('date',d).is('voided_at',null),
+    sb.from('customer_balances').select('name,balance_owed').gt('balance_owed',0).order('balance_owed',{ascending:false}),
+    isMgr()?sb.from('account_balances').select('name,balance'):{data:[]}])).map(ok);
+  const sum=(a,k)=>a.reduce((s,x)=>s+x[k],0), per=S.set.eggs_per_crate||30;
+  const birds=sum(st,'live_birds'),good=sum(eg,'good'),all=good+sum(eg,'cracked')+sum(eg,'rejected'),owed=sum(cb,'balance_owed');
+  return `<div class="hero">Eggs collected today<b>${Math.floor(good/per)} crates ${good%per} eggs</b>${all?`<span>${(100*all/Math.max(birds,1)).toFixed(1)}% lay rate</span>`:'<span>Nothing recorded yet</span>'}</div>
+  <div class="grid"><div class="card">Live birds<b>${birds.toLocaleString()}</b></div><div class="card">Deaths and culls today<b>${sum(mo,'deaths')+sum(mo,'culls')}</b></div>
+  <div class="card">Owed by customers<b>${money(owed)}</b></div><div class="card">Customers owing<b>${cb.length}</b></div></div>
+  ${ab.length?`<h3>Account balances</h3><ul class="rows">${ab.map(a=>`<li><span>${esc(a.name)}</span><b>${money(a.balance)}</b></li>`).join('')}</ul>`:''}
+  ${cb.length?`<h3>Who owes you</h3><ul class="rows">${cb.slice(0,8).map(c=>`<li><span>${esc(c.name)}</span><b>${money(c.balance_owed)}</b></li>`).join('')}</ul>`:''}
+  ${!S.flocks.length?'<p class="muted">No flocks yet. A manager can add one under Setup.</p>':''}`;
+},
+async eggs(){
+  const r=await recent('egg_collections','id,date,good,cracked,rejected,flocks(name)');
+  return `<h2>Record eggs</h2><div class="card">${sl('e_fl','Flock',fopts())}${f('e_d','Date','date','value='+today())}${f('e_g','Good eggs','number','min=0 inputmode=numeric')}${f('e_c','Cracked','number','min=0 value=0')}${f('e_r','Rejected','number','min=0 value=0')}<button onclick="saveEggs(this)">Save eggs</button></div><h3>Recent</h3>${list(r,x=>`${x.date}, ${esc(x.flocks.name)}: ${x.good} good, ${x.cracked} cracked, ${x.rejected} rejected`,'egg_collections')}`;
+},
+async mort(){
+  const r=await recent('mortality_records','id,date,deaths,culls,cause,flocks(name)');
+  return `<h2>Record mortality</h2><div class="card">${sl('m_fl','Flock',fopts())}${f('m_d','Date','date','value='+today())}${f('m_n','Deaths','number','min=0 value=0')}${f('m_c','Culls','number','min=0 value=0')}${sl('m_w','Cause',['Disease','Heat stress','Predator','Injury','Unknown','Other'].map(x=>[x,x]))}<button onclick="saveMort(this)">Save mortality</button></div><h3>Recent</h3>${list(r,x=>`${x.date}, ${esc(x.flocks.name)}: ${x.deaths} deaths, ${x.culls} culls (${esc(x.cause||'no cause')})`,'mortality_records')}`;
+},
+async sales(){
+  const r=await recent('sales','id,date,total_amount,customers(name)');
+  const co=[['','Walk-in customer'],...S.customers.map(c=>[c.id,c.name])];
+  return `<h2>Record a sale</h2><div class="card">${f('s_d','Date','date','value='+today())}${sl('s_c','Customer',co)}
+  ${sl('s_i','Item',[['eggs','Eggs'],['spent_hen','Spent hens'],['broiler','Broilers'],['manure','Manure'],['other','Other']],'onchange="saleItem()"')}
+  ${sl('s_u','Sold by',UNITS.eggs.map(x=>[x,x]))}${sl('s_f','Flock (for bird sales)',[['','None'],...fopts()])}
+  ${f('s_q','Quantity','number','min=0 step=any oninput="calc()"')}${f('s_p','Price per unit (GHS)','number','min=0 step=any oninput="calc()"')}
+  <p>Total: <b id="s_t">${money(0)}</b></p>${f('s_paid','Paid now (GHS)','number','min=0 step=any value=0')}${sl('s_a','Money went to',[['','Choose account'],...S.accounts.map(a=>[a.id,a.name])])}
+  <button onclick="saveSale(this)">Save sale</button></div>
+  <h3>Receive a customer payment</h3><div class="card">${sl('p_c','Customer',S.customers.map(c=>[c.id,c.name]))}${f('p_a','Amount (GHS)','number','min=0 step=any')}${sl('p_ac','Money went to',S.accounts.map(a=>[a.id,a.name]))}<button onclick="savePay(this)">Save payment</button></div>
+  <h3>Recent sales</h3>${list(r,x=>`${x.date}, ${esc(x.customers?.name||'Walk-in')}: ${money(x.total_amount)}`,'sales')}`;
+},
+async buy(){
+  const r=await recent('purchases','id,date,category,description,total_amount');
+  const cats=['feed','drugs_vaccines','chicks_birds','labour','utilities','transport','equipment','other'];
+  return `<h2>Record a purchase or expense</h2><div class="card">${f('b_d','Date','date','value='+today())}${sl('b_k','Category',cats.map(x=>[x,x.replace('_',' / ')]))}${f('b_n','Description')}${f('b_t','Total (GHS)','number','min=0 step=any')}${f('b_p','Paid now (GHS)','number','min=0 step=any value=0')}${sl('b_a','Paid from',[['','Choose account'],...S.accounts.map(a=>[a.id,a.name])])}<button onclick="saveBuy(this)">Save purchase</button></div><h3>Recent</h3>${list(r,x=>`${x.date}, ${x.category.replace('_',' ')} ${esc(x.description||'')}: ${money(x.total_amount)}`,'purchases')}`;
+},
+async setup(){
+  const st=ok(await sb.from('flock_stock').select('*').order('name'));
+  return `<h2>Setup</h2><h3>Flocks</h3>${st.length?`<ul class="rows">${st.map(x=>`<li><span>${esc(x.name)} (${x.type})</span><span>${x.live_birds} live, ${x.mortality_pct??0}% lost</span></li>`).join('')}</ul>`:'<p class="muted">No flocks yet.</p>'}
+  <div class="card">${f('f_n','Flock name','text','placeholder="Batch 1"')}${sl('f_t','Type',[['layer','Layer'],['broiler','Broiler']])}${f('f_b','Breed')}${f('f_d','Date placed','date','value='+today())}${f('f_o','Birds placed','number','min=1')}<button onclick="saveFlock(this)">Add flock</button></div>
+  <h3>Accounts</h3><ul class="rows">${S.accounts.map(a=>`<li><span>${esc(a.name)}</span><span>${a.kind}</span></li>`).join('')||'<li class="muted">No accounts yet. Add Cash, MoMo or Bank.</li>'}</ul>
+  <div class="card">${f('a_n','Account name','text','placeholder="Cash"')}${sl('a_k','Kind',[['cash','Cash'],['momo','Mobile money'],['bank','Bank']])}${f('a_o','Opening balance (GHS)','number','step=any value=0')}<button onclick="saveAcc(this)">Add account</button></div>
+  <h3>Customers</h3><div class="card">${f('c_n','Name')}${f('c_p','Phone','tel')}${f('c_e','Email','email')}${sl('c_t','Type',[['retail','Retail'],['wholesale','Wholesale'],['regular','Regular']])}<label><input type="checkbox" id="c_cr">Allow credit</label>${f('c_l','Credit limit (GHS, 0 = no limit)','number','min=0 value=0')}<button onclick="saveCust(this)">Add customer</button></div>
+  <p class="muted">${S.customers.length} customers on file.</p>`;
+},
+async reports(){
+  const from=S.rf||today().slice(0,8)+'01',to=S.rt||today();
+  const q=(t,c)=>sb.from(t).select(c).is('voided_at',null).gte('date',from).lte('date',to).then(ok);
+  const [sa,pu,eg,mo,fd,ei,sl2,cb]=await Promise.all([q('sales','total_amount'),q('purchases','category,total_amount'),q('egg_collections','good,cracked,rejected'),q('mortality_records','deaths,culls'),q('feed_usage','bags'),
+    sb.from('sale_items').select('quantity,line_total,sales!inner(date,voided_at)').eq('item','eggs').eq('unit','crate').is('sales.voided_at',null).gte('sales.date',from).lte('sales.date',to).then(ok),
+    sb.from('sales').select('customer_id,date,total_amount').is('voided_at',null).not('customer_id','is',null).order('date').then(ok),
+    sb.from('customer_balances').select('customer_id,name,total_paid,balance_owed').gt('balance_owed',0).then(ok)]);
+  const sm=(a,k)=>a.reduce((t,x)=>t+Number(x[k]),0),per=S.set.eggs_per_crate||30;
+  const rev=sm(sa,'total_amount'),exp=sm(pu,'total_amount'),good=sm(eg,'good'),crates=good/per,sold=sm(ei,'quantity');
+  const cat={};pu.forEach(x=>cat[x.category]=(cat[x.category]||0)+Number(x.total_amount));
+  const now=Date.now(),age=cb.map(c=>{let paid=Number(c.total_paid);const b=[0,0,0];
+    sl2.filter(x=>x.customer_id===c.customer_id).forEach(x=>{let a=Number(x.total_amount);const p=Math.min(a,paid);paid-=p;a-=p;if(a>0){const d=(now-new Date(x.date))/864e5;b[d<=7?0:d<=30?1:2]+=a}});return{...c,b}});
+  const row=(a,b)=>`<tr><td>${a}</td><td>${b}</td></tr>`;
+  return `<h2>Reports</h2><div class="noprint card"><div class="grid">${f('r_f','From','date','value='+from)}${f('r_t','To','date','value='+to)}</div>
+  <button onclick="S.rf=v('r_f');S.rt=v('r_t');render()">Update</button> <button class="ghost" onclick="print()">Print</button>
+  <button class="ghost" onclick="csvOut('sales',this)">Sales CSV</button> <button class="ghost" onclick="csvOut('purchases',this)">Purchases CSV</button></div>
+  <h3>${esc(S.me.farms.name)}: ${from} to ${to}</h3>
+  <table>${row('Sales',money(rev))}${row('Purchases and expenses',money(exp))}<tr><td><b>Profit (sales minus expenses)</b></td><td><b>${money(rev-exp)}</b></td></tr>
+  ${row('Eggs produced (good)',good.toLocaleString()+' ('+crates.toFixed(1)+' crates)')}${row('Crates sold',sold.toFixed(1))}
+  ${row('Average price per crate',sold?money(sm(ei,'line_total')/sold):'none sold')}${row('Total cost per crate produced',crates?money(exp/crates):'no eggs yet')}
+  ${row('Feed used',sm(fd,'bags')+' bags')}${row('Deaths and culls',sm(mo,'deaths')+' and '+sm(mo,'culls'))}</table>
+  <h3>Expenses by category</h3><table>${Object.entries(cat).map(([k,x])=>row(k.replace('_',' / '),money(x))).join('')||row('None','')}</table>
+  <h3>Who owes you, by age</h3><table><tr><th>Customer</th><th>0 to 7 days</th><th>8 to 30</th><th>Over 30</th><th class="noprint"></th></tr>
+  ${age.map(c=>{const cu=S.customers.find(z=>z.id===c.customer_id);return `<tr><td>${esc(c.name)}</td><td>${money(c.b[0])}</td><td>${money(c.b[1])}</td><td>${money(c.b[2])}</td><td class="noprint">${cu?.email?`<button class="ghost" onclick="statement('${c.customer_id}',this)">Email statement</button>`:''}</td></tr>`}).join('')||row('Nobody owes you','')}</table>`;
+},
+async team(){
+  const pr=ok(await sb.from('profiles').select('*').order('created_at')),inv=ok(await sb.from('invitations').select('*').eq('status','pending'));
+  return `<h2>Team</h2><ul class="rows">${pr.map(p=>`<li><span>${esc(p.email)} (${p.role})${p.active?'':' (removed)'}</span>${p.user_id===S.me.user_id?'':`<button class="ghost" onclick="toggleUser('${p.user_id}',${!p.active},this)">${p.active?'Remove access':'Restore'}</button>`}</li>`).join('')}</ul>
+  ${inv.length?`<p class="muted">Waiting to sign in: ${inv.map(i=>esc(i.email)).join(', ')}</p>`:''}
+  <h3>Invite someone</h3><div class="card">${f('i_e','Email','email')}${sl('i_r','Role',[['worker','Worker (daily records and sales)'],['manager','Manager (everything except team and settings)'],['owner','Owner']])}<button onclick="invite(this)">Send invitation</button></div>
+  <h3>Business settings</h3><div class="card">${f('t_n','Business name','text','value="'+esc(S.me.farms.name)+'"')}${f('t_se','Sender email for invitations and reports','email','value="'+esc(S.set.sender_email||'')+'"')}${f('t_sn','Sender name','text','value="'+esc(S.set.sender_name||'')+'"')}<button onclick="saveSettings(this)">Save settings</button></div>`;
+}};
+
+/* ---------- actions ---------- */
+const saveEggs=b=>act(b,async()=>{if(!v('e_fl'))throw Error('Add a flock first.');ok(await ins('egg_collections',{flock_id:v('e_fl'),date:v('e_d'),good:n('e_g'),cracked:n('e_c'),rejected:n('e_r')}));toast('Eggs saved');render()});
+const saveMort=b=>act(b,async()=>{if(!v('m_fl'))throw Error('Add a flock first.');const d=n('m_n'),c=n('m_c');if(d+c<=0)throw Error('Enter deaths or culls.');
+  ok(await ins('mortality_records',{flock_id:v('m_fl'),date:v('m_d'),deaths:d,culls:c,cause:v('m_w')}));
+  const s=ok(await sb.from('flock_stock').select('live_birds').eq('flock_id',v('m_fl')).single());
+  const pct=100*d/Math.max(s.live_birds+d+c,1);
+  if(pct>(S.set.mortality_alert_pct||1))toast(`Mortality is ${pct.toFixed(1)}% today. Tell the manager.`,1);else toast('Mortality saved');
+  render()});
+function saleItem(){const u=UNITS[v('s_i')];$('#s_u').innerHTML=u.map(x=>`<option>${x}</option>`).join('');const p=S.lastPrice[v('s_i')+u[0]];if(p)$('#s_p').value=p;calc()}
+function calc(){$('#s_t').textContent=money(n('s_q')*n('s_p'))}
+const saveSale=b=>act(b,async()=>{
+  const item=v('s_i'),unit=v('s_u'),q=n('s_q'),p=n('s_p'),tot=q*p,paid=n('s_paid'),cu=v('s_c')||null,c=S.customers.find(x=>x.id===cu),bird=unit==='bird';
+  if(q<=0)throw Error('Enter a quantity.');
+  if(paid>tot)throw Error('Amount paid is more than the total.');
+  if(!c&&paid!==tot)throw Error('Walk-in sales must be paid in full.');
+  if(paid>0&&!v('s_a'))throw Error('Choose the account that received the money.');
+  if(bird&&!v('s_f'))throw Error('Choose the flock the birds came from.');
+  if(c&&paid<tot){
+    if(!c.credit_allowed)throw Error(c.name+' is not allowed credit. Take full payment.');
+    const bal=ok(await sb.from('customer_balances').select('balance_owed').eq('customer_id',cu).single()).balance_owed;
+    if(c.credit_limit>0&&bal+tot-paid>c.credit_limit&&!confirm(c.name+' will go over their credit limit. Continue?'))return}
+  const s=ok(await ins('sales',{date:v('s_d'),customer_id:cu,total_amount:tot}).select('id').single());
+  ok(await ins('sale_items',{sale_id:s.id,flock_id:bird?v('s_f'):null,item,unit,quantity:q,unit_price:p,birds_out:bird?q:0}));
+  if(paid>0)ok(await ins('payments',{date:v('s_d'),customer_id:cu,sale_id:s.id,account_id:v('s_a'),amount:paid,reference:'Sale payment'}));
+  S.lastPrice[item+unit]=p;toast('Sale saved');render()});
+const savePay=b=>act(b,async()=>{if(!v('p_c')||!v('p_ac')||n('p_a')<=0)throw Error('Choose a customer, an account and an amount.');ok(await ins('payments',{date:today(),customer_id:v('p_c'),account_id:v('p_ac'),amount:n('p_a'),reference:'Customer payment'}));toast('Payment saved');render()});
+const saveBuy=b=>act(b,async()=>{const t=n('b_t'),p=n('b_p');if(t<=0)throw Error('Enter the total.');if(p>t)throw Error('Paid is more than the total.');if(p>0&&!v('b_a'))throw Error('Choose the account the money came from.');
+  ok(await ins('purchases',{date:v('b_d'),category:v('b_k'),description:v('b_n'),total_amount:t,amount_paid:p,account_id:v('b_a')||null}));toast('Purchase saved');render()});
+const saveFlock=b=>act(b,async()=>{if(!v('f_n')||n('f_o')<1)throw Error('Enter a name and the number of birds.');ok(await ins('flocks',{name:v('f_n'),type:v('f_t'),breed:v('f_b'),date_placed:v('f_d'),opening_count:n('f_o')}));toast('Flock added');render()});
+const saveAcc=b=>act(b,async()=>{if(!v('a_n'))throw Error('Enter an account name.');ok(await ins('accounts',{name:v('a_n'),kind:v('a_k'),opening_balance:n('a_o')}));toast('Account added');render()});
+const saveCust=b=>act(b,async()=>{if(!v('c_n'))throw Error('Enter a name.');ok(await ins('customers',{name:v('c_n'),phone:v('c_p')||null,email:v('c_e')||null,customer_type:v('c_t'),credit_allowed:$('#c_cr').checked,credit_limit:n('c_l')}));toast('Customer added');render()});
+const toggleUser=(id,on,b)=>act(b,async()=>{ok(await sb.from('profiles').update({active:on}).eq('user_id',id));toast(on?'Access restored':'Access removed');render()});
+const invite=b=>act(b,async()=>{
+  const email=v('i_e').trim().toLowerCase();if(!email)throw Error('Enter an email address.');
+  ok(await ins('invitations',{email,role:v('i_r'),invited_by:S.me.user_id}));
+  const {data:{session}}=await sb.auth.getSession();
+  const r=await fetch('/.netlify/functions/invite',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({email})});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'Invitation email failed.');
+  toast('Invitation sent to '+email);render()});
+const saveSettings=b=>act(b,async()=>{
+  ok(await sb.from('farms').update({name:v('t_n')}).eq('id',S.me.farm_id));
+  ok(await sb.from('settings').update({sender_email:v('t_se')||null,sender_name:v('t_sn')||null}).eq('farm_id',S.me.farm_id));
+  S.me.farms.name=v('t_n');document.title=v('t_n');shell();toast('Settings saved');render()});
+
+const statement=(id,b)=>act(b,async()=>{const {data:{session}}=await sb.auth.getSession();
+  const r=await fetch('/.netlify/functions/statement',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({customer_id:id})});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'Email failed.');toast('Statement sent')});
+const csvOut=(t,b)=>act(b,async()=>{const rows=ok(await sb.from(t).select('*').is('voided_at',null).gte('date',S.rf||today().slice(0,8)+'01').lte('date',S.rt||today()));
+  if(!rows.length)throw Error('Nothing to export for this period.');const k=Object.keys(rows[0]);
+  const c=[k.join(','),...rows.map(r=>k.map(h=>JSON.stringify(r[h]??'')).join(','))].join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/csv'}));a.download=t+'-'+today()+'.csv';a.click()});
+sb.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_IN'&&!S.me)setTimeout(boot,0)});
+boot();
+</script>
+</body>
+</html>

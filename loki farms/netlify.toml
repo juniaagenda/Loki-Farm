@@ -1,0 +1,6 @@
+[build]
+  publish = "."
+  functions = "netlify/functions"
+
+[functions."daily-summary"]
+  schedule = "0 19 * * *"   # 19:00 UTC, which is 19:00 in Ghana
